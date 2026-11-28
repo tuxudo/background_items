@@ -1,3 +1,4 @@
+icon: fa-cog
 client_tabs:
     background_items-tab:
         view: background_items_tab
