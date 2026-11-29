@@ -1,4 +1,4 @@
-<h2 data-i18n="background_items.background_items"></h2>
+<h2><span data-i18n="background_items.background_items"></span></h2>
 <div id="background_items-msg" data-i18n="listing.loading" class="col-lg-12 text-center"></div>
 
 <div id="background_items-table-view" class="row pt-4 hide" style="padding-left: 15px; padding-right: 15px;">
@@ -38,43 +38,47 @@ $(document).on('appReady', function(){
     $('#background_items-cnt').text('');
 
     $.getJSON(appUrl + '/module/background_items/get_tab_data/' + serialNumber, function(data){
+        const $msg = $('#background_items-msg');
+        const $tableView = $('#background_items-table-view');
+        const $badge = $('#background_items-cnt');
 
         if (!data?.length) {
-            $('#background_items-msg').text(i18n.t('no_data'));
+            $msg.text(i18n.t('no_data'));
             return;
         }
 
         // Hide message and show table
-        $('#background_items-msg').text('');
-        $('#background_items-table-view').removeClass('hide');
-        $('#background_items-cnt').text(data.length);
+        $msg.text('');
+        $tableView.removeClass('hide');
+        $badge.text(data.length);
 
         // Helper function to format state columns
         const formatState = (value) => {
             return value == '0' ? '<span class="label label-danger">' + i18n.t('No') + '</span>' :
                    value == '1' ? '<span class="label label-success">' + i18n.t('Yes') + '</span>' : value;
         };
+        const textRenderer = $.fn.dataTable.render.text();
 
         $('#background_items-table').DataTable({
             data: data,
             autoWidth: false,
             columns: [
-                { data: 'btm_index' },
-                { data: 'user' },
-                { data: 'name' },
-                { data: 'developer_name' },
-                { data: 'team_id' },
-                { data: 'assoc_bundle_id' },
-                { data: 'embedded_item_ids' },
-                { data: 'state_enabled' },
-                { data: 'state_allowed' },
-                { data: 'state_visible' },
-                { data: 'state_notified' },
-                { data: 'url' },
-                { data: 'type' },
-                { data: 'identifier' },
-                { data: 'parent_id' },
-                { data: 'executable_path' }
+                { data: 'btm_index', defaultContent: '', render: textRenderer },
+                { data: 'user', defaultContent: '', render: textRenderer },
+                { data: 'name', defaultContent: '', render: textRenderer },
+                { data: 'developer_name', defaultContent: '', render: textRenderer },
+                { data: 'team_id', defaultContent: '', render: textRenderer },
+                { data: 'assoc_bundle_id', defaultContent: '', render: textRenderer },
+                { data: 'embedded_item_ids', defaultContent: '', render: textRenderer },
+                { data: 'state_enabled', defaultContent: '' },
+                { data: 'state_allowed', defaultContent: '' },
+                { data: 'state_visible', defaultContent: '' },
+                { data: 'state_notified', defaultContent: '' },
+                { data: 'url', defaultContent: '', render: textRenderer },
+                { data: 'type', defaultContent: '', render: textRenderer },
+                { data: 'identifier', defaultContent: '', render: textRenderer },
+                { data: 'parent_id', defaultContent: '', render: textRenderer },
+                { data: 'executable_path', defaultContent: '', render: textRenderer }
             ],
             createdRow: function(nRow, aData, iDataIndex) {
                 // Format all state columns more efficiently

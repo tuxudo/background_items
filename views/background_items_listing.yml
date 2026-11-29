@@ -1,4 +1,4 @@
-i18n_title: background_items.reporttitle
+i18n_title: background_items.background_items
 not_null_column: state_allowed
 js_link: module/background_items/js/background_items
 table:
