@@ -1,4 +1,4 @@
-<h2><span data-i18n="background_items.background_items"></span></h2>
+<h2 data-i18n="background_items.background_items"></h2>
 <div id="background_items-msg" data-i18n="listing.loading" class="col-lg-12 text-center"></div>
 
 <div id="background_items-table-view" class="row pt-4 hide" style="padding-left: 15px; padding-right: 15px;">

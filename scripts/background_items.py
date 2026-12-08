@@ -1,5 +1,4 @@
 #!/usr/local/munkireport/munkireport-python3
-# Version: 1.2 - Stop collecting generation (it changes often and forces re-upload)
 
 import subprocess
 import os
