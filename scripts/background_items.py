@@ -7,6 +7,97 @@ import sys
 import platform
 import re
 
+def canonical_record(row):
+    """Preserve every key/value; emit keys in sorted order for stable XML."""
+    return {k: row[k] for k in sorted(row.keys())}
+
+def stable_sort_background_items(rows):
+    """Same records, deterministic order. sfltool dumpbtm list order is unstable."""
+    return sorted(
+        (canonical_record(row) for row in rows),
+        key=lambda row: (
+            row.get('user') or '',
+            row.get('identifier') or '',
+            row.get('url') or '',
+            row.get('executable_path') or '',
+            row.get('name') or '',
+            row.get('type') or '',
+            row.get('parent_id') or '',
+            row.get('team_id') or '',
+            row.get('developer_name') or '',
+            row.get('assoc_bundle_id') or '',
+            row.get('embedded_item_ids') or '',
+            # row.get('generation') or '',
+            row.get('state_enabled', 0),
+            row.get('state_allowed', 0),
+            row.get('state_visible', 0),
+            row.get('state_notified', 0),
+            row.get('btm_index') or '',
+        ),
+    )
+
+
+def parse_disposition_states(disposition):
+    """Parse disposition text and return state flags."""
+    states = {}
+    disposition_lower = disposition.lower()
+
+    # Parse explicit text flags first, when present.
+    if "disabled" in disposition_lower:
+        states['state_enabled'] = 0
+    elif "enabled" in disposition_lower:
+        states['state_enabled'] = 1
+
+    if "disallowed" in disposition_lower:
+        states['state_allowed'] = 0
+    elif "allowed" in disposition_lower:
+        states['state_allowed'] = 1
+
+    if "not visible" in disposition_lower or "hidden" in disposition_lower:
+        states['state_visible'] = 0
+    elif "visible" in disposition_lower:
+        states['state_visible'] = 1
+
+    if "not notified" in disposition_lower:
+        states['state_notified'] = 0
+    elif "notified" in disposition_lower:
+        states['state_notified'] = 1
+
+    # Prefer parsing bitmask from trailing value, e.g. "(0xb)" or "(11)".
+    bitmask_match = re.search(r'\((0x[0-9a-fA-F]+|\d+)\)\s*$', disposition)
+    if bitmask_match:
+        bitmask = int(bitmask_match.group(1), 0)
+        if 'state_enabled' not in states:
+            states['state_enabled'] = 1 if (bitmask & 0x1) else 0
+        if 'state_allowed' not in states:
+            states['state_allowed'] = 1 if (bitmask & 0x2) else 0
+        if 'state_visible' not in states:
+            # In BTM dumps, 0x4 has been observed as hidden/not visible.
+            states['state_visible'] = 0 if (bitmask & 0x4) else 1
+        if 'state_notified' not in states:
+            states['state_notified'] = 1 if (bitmask & 0x8) else 0
+
+    return states
+
+def resolve_username(uid, username_cache):
+    """Resolve UID to username with per-run caching."""
+    if uid in username_cache:
+        return username_cache[uid]
+
+    cmd = ['/usr/bin/id', '-un', uid]
+    proc = subprocess.Popen(
+        cmd,
+        shell=False,
+        bufsize=-1,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE
+    )
+    (output, unused_error) = proc.communicate()
+    username = output.decode("utf-8", errors="ignore").strip() or "System"
+    username_cache[uid] = username
+    return username
+
 def get_background_items():
 
     cmd = ['/usr/bin/sfltool', 'dumpbtm']
@@ -18,88 +109,98 @@ def get_background_items():
     uid = ""
     user = ""
     last_btm_index = 0
+    username_cache = {}
 
     for btm_items in btm_info.split('UUID: '):
         result = {'user': user}
+        lines = btm_items.splitlines()
         line_index = 0
-        for item in btm_items.split('\n'):
-            line_index += 1
-            if " Records for UID " in item:
-                uid = item.replace("Records for UID", "").split(':')[0].strip()
-                cmd = ['/usr/bin/id', '-un', uid]
-                proc = subprocess.Popen(cmd, shell=False, bufsize=-1, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                (output, unused_error) = proc.communicate()
 
-                username = output.decode("utf-8", errors="ignore").strip()
-               
-                if username == "":
-                    username = "System"
+        while line_index < len(lines):
+            item = lines[line_index]
+            stripped = item.strip()
 
+            if stripped.startswith("Records for UID "):
+                uid = stripped.replace("Records for UID", "", 1).split(':', 1)[0].strip()
+                username = resolve_username(uid, username_cache)
                 result['user'] = username
                 user = username
 
-            elif " #" in item and ":" in item and item.split(":")[1] == "":
-                last_btm_index = int(item.replace("#", "").replace(":", "").strip())
-                result['btm_index'] = uid+" - "+str((last_btm_index - 1)) # We need to subtract 1 because of the UUID split
-            elif "                 Name: " in item:
-                name = item.replace("Name:", "").replace("(null)", "").strip()
+            elif stripped.startswith('#') and stripped.endswith(':'):
+                btm_index = stripped.replace("#", "").replace(":", "").strip()
+                if btm_index.isdigit():
+                    last_btm_index = int(btm_index)
+                    # We need to subtract 1 because of the UUID split
+                    result['btm_index'] = uid+" - "+str((last_btm_index - 1))
+
+            elif stripped.startswith("Name:"):
+                name = stripped.replace("Name:", "", 1).replace("(null)", "").strip()
                 if name != "":
                     result['name'] = name
 
-            elif "       Developer Name: " in item:
-                developer_name = item.replace("Developer Name:", "").replace("(null)", "").strip()
+            elif stripped.startswith("Developer Name:"):
+                developer_name = stripped.replace("Developer Name:", "", 1).replace("(null)", "").strip()
                 if developer_name != "":
                     result['developer_name'] = developer_name
 
-            elif "                  URL: " in item:
-                url = item.replace("URL:", "").replace("(null)", "").replace("file://", "").strip()
+            elif stripped.startswith("URL:"):
+                url = stripped.replace("URL:", "", 1).replace("(null)", "").replace("file://", "").strip()
                 if url != "":
                     result['url'] = url
 
-            elif "      Team Identifier: " in item:
-                result['team_id'] = item.replace("Team Identifier:", "").replace("(null)", "").strip()
-            elif "    Assoc. Bundle IDs: " in item:
-                result['assoc_bundle_id'] = item.replace("Assoc. Bundle IDs:", "").replace("[", "").replace("]", "").strip()
-            elif "                 Type: " in item:
-                result['type'] = item.replace("Type:", "").replace("(null)", "").split('(')[0].strip().title()
-            elif "           Identifier: " in item:
-                result['identifier'] = item.replace("Identifier:", "").strip()
-            elif "           Generation: " in item:
-                result['generation'] = item.replace("Generation:", "").strip()
-            elif "    Parent Identifier: " in item:
-                result['parent_id'] = item.replace("Parent Identifier:", "").strip()
-            elif "      Executable Path: " in item:
-                result['executable_path'] = item.replace("Executable Path:", "").strip()
+            elif stripped.startswith("Team Identifier:"):
+                result['team_id'] = stripped.replace("Team Identifier:", "", 1).replace("(null)", "").strip()
 
-            elif "          Disposition: " in item:
-                disposition = item.replace("Disposition:", "").strip()
-                if "disabled" in disposition:
-                    result['state_enabled'] = 0
-                elif "enabled" in disposition:
-                    result['state_enabled'] = 1
-                if "disallowed" in disposition:
-                    result['state_allowed'] = 0
-                elif "allowed" in disposition:
-                    result['state_allowed'] = 1
-                if "not visible" in disposition:
-                    result['state_visible'] = 0
-                elif "visible" in disposition:
-                    result['state_visible'] = 1
-                if "not notified" in disposition:
-                    result['state_notified'] = 0
-                elif "notified" in disposition:
-                    result['state_notified'] = 1
-            elif "  Embedded Item Identifiers:" in item:
-                embedded_item_ids = ""
-                line_index_process = line_index # We don't want to break the current index
-                item = btm_items.split('\n')[line_index_process]
-                
-                while item != "":
-                    embedded_item_ids = embedded_item_ids + item.split(': ')[1].strip() + "\n"
-                    item = btm_items.split('\n')[line_index_process + 1]
-                    line_index_process += 1
-                
-                result['embedded_item_ids'] = embedded_item_ids.strip()
+            elif stripped.startswith("Assoc. Bundle IDs:"):
+                result['assoc_bundle_id'] = stripped.replace("Assoc. Bundle IDs:", "", 1).replace("[", "").replace("]", "").strip()
+
+            elif stripped.startswith("Type:"):
+                result['type'] = stripped.replace("Type:", "", 1).replace("(null)", "").split('(')[0].strip().title()
+
+            elif stripped.startswith("Identifier:"):
+                result['identifier'] = stripped.replace("Identifier:", "", 1).strip()
+
+            # Generation increments on use (e.g. launchd jobs) and is not shown in the UI.
+            # Collecting it changes the plist hash and forces a full re-upload.
+            # elif stripped.startswith("Generation:"):
+            #     result['generation'] = stripped.replace("Generation:", "", 1).strip()
+
+            elif stripped.startswith("Parent Identifier:"):
+                result['parent_id'] = stripped.replace("Parent Identifier:", "", 1).strip()
+
+            elif stripped.startswith("Executable Path:"):
+                result['executable_path'] = stripped.replace("Executable Path:", "", 1).strip()
+
+            elif stripped.startswith("Disposition:"):
+                disposition = stripped.replace("Disposition:", "", 1).strip()
+                result.update(parse_disposition_states(disposition))
+
+            elif stripped.startswith("Embedded Item Identifiers:"):
+                embedded_item_ids = []
+                next_index = line_index + 1
+
+                while next_index < len(lines):
+                    embedded_line = lines[next_index].strip()
+                    if not embedded_line:
+                        break
+
+                    embedded_parts = embedded_line.split(': ', 1)
+                    if len(embedded_parts) != 2:
+                        break
+
+                    embedded_value = embedded_parts[1].strip()
+                    if embedded_value:
+                        embedded_item_ids.append(embedded_value)
+
+                    next_index += 1
+
+                if embedded_item_ids:
+                    result['embedded_item_ids'] = "\n".join(embedded_item_ids)
+
+                line_index = next_index
+                continue
+
+            line_index += 1
 
         # Only add if we have actual data
         if len(result) > 4:
@@ -131,19 +232,17 @@ def main():
 
     # Check if macOS 11 (Darwin 20) or higher
     if getDarwinVersion() >= 20:
-        result = get_background_items()
+        result = stable_sort_background_items(get_background_items())
     else:
         # Background items are not supported on macOS 10.15 and older
         result = []
 
     # Write background items results to cache
+
     cachedir = '%s/cache' % os.path.dirname(os.path.realpath(__file__))
     output_plist = os.path.join(cachedir, 'background_items.plist')
-    try:
-        plistlib.writePlist(result, output_plist)
-    except:
-        with open(output_plist, 'wb') as fp:
-            plistlib.dump(result, fp, fmt=plistlib.FMT_XML)
+    with open(output_plist, 'wb') as fp:
+        plistlib.dump(result, fp, fmt=plistlib.FMT_XML)
 
 if __name__ == "__main__":
     main()
